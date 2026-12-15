@@ -376,6 +376,14 @@ static esp_err_t time_post(httpd_req_t *req)
 // Changing the Wi-Fi is allowed only from the recorder's own (password-protected) network,
 // so nobody on the home network can move the recorder to another router.
 
+static bool is_own_net_v4(const uint8_t ip[4])
+{
+    return ip[0] == 192 && ip[1] == 168 && ip[2] == 4;                          // 192.168.4.x
+}
+
+// Looks at the local address the request arrived on. With CONFIG_LWIP_IPV6 (the default),
+// esp_http_server listens on one dual-stack IPv6 socket, so an IPv4 client shows up as the
+// IPv4-mapped address ::ffff:192.168.4.1 with family AF_INET6, not as AF_INET.
 static bool via_own_network(httpd_req_t *req)
 {
     struct sockaddr_storage a;
@@ -383,8 +391,15 @@ static bool via_own_network(httpd_req_t *req)
     if (getsockname(httpd_req_to_sockfd(req), (struct sockaddr *)&a, &l) != 0) return false;
     if (a.ss_family == AF_INET) {
         const struct sockaddr_in *in = (const struct sockaddr_in *)&a;
-        return (ntohl(in->sin_addr.s_addr) & 0xFFFFFF00u) == 0xC0A80400u;      // 192.168.4.x
+        return is_own_net_v4((const uint8_t *)&in->sin_addr.s_addr);           // network byte order
     }
+#if CONFIG_LWIP_IPV6
+    if (a.ss_family == AF_INET6) {
+        const uint8_t *b = ((const struct sockaddr_in6 *)&a)->sin6_addr.s6_addr;
+        static const uint8_t v4mapped[12] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff };
+        return memcmp(b, v4mapped, sizeof v4mapped) == 0 && is_own_net_v4(b + 12);
+    }
+#endif
     return false;
 }
 
