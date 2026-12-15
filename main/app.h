@@ -5,7 +5,7 @@
 #include <stdint.h>
 #include "esp_err.h"
 
-#define PL_VERSION     "0.5.2"
+#define PL_VERSION     "0.6.0"
 #define PL_MOUNT       "/sdcard"
 #define PL_FLASH       "/flash"
 #define PL_REC_DIR     PL_FLASH "/rec"      // takes are always recorded here first

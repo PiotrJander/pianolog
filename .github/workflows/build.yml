@@ -28,6 +28,11 @@ jobs:
         run: |
           gcc -Wall -Werror -fsanitize=address,undefined -I../main led_test.c ../main/led_pattern.c -o led_test
           ./led_test
+      - name: Take names
+        working-directory: test
+        run: |
+          gcc -Wall -Werror -fsanitize=address,undefined -DTITLES_HOST -I../main titles_test.c ../main/titles.c -o titles_test
+          ./titles_test
 
   firmware:
     name: Firmware (${{ matrix.variant }})

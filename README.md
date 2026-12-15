@@ -287,6 +287,7 @@ card   /rec/unsynced/b0042-001_0090s_0200n.mid          recorded before the cloc
 | GET    | `/rec/<day>/<file>.mid`                | the MIDI file                        |
 | POST   | `/api/star?day=&f=&on=1`               | renames the take, returns new name   |
 | POST   | `/api/delete?day=&f=`                  | deletes the take                     |
+| POST   | `/api/title` (form body `day=&f=&t=`)  | names the take (empty `t` removes it); names are kept in `/flash/titles.txt` |
 | POST   | `/api/time?t=<unix seconds>`           | sets the clock if it is not set      |
 | GET    | `/setup`                               | Wi-Fi setup page                     |
 | GET    | `/api/scan`                            | nearby networks (setup network only) |

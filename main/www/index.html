@@ -62,6 +62,7 @@ main{max-width:760px;margin:0 auto;padding:6px 20px}
 .take .t{font:400 31px/1.05 var(--display);color:var(--ink);min-width:78px;font-variant-numeric:lining-nums tabular-nums;transition:color .15s}
 .take .m{flex:1;font-style:italic;color:var(--quiet);font-size:16px}
 .take .m em{font-style:normal;color:var(--body)}
+.take .m .nm{color:var(--ink)}
 .take .m .sc{font-style:normal;color:var(--red)}
 .star{all:unset;cursor:pointer;font:400 22px/1 var(--display);color:var(--hair);padding:2px 4px;transition:color .15s}
 .star:hover{color:var(--ochre)}
@@ -137,6 +138,7 @@ input[type=range]::-moz-range-thumb{width:13px;height:13px;border-radius:50%;bac
     <button class="play" id="play" aria-label="Play"></button>
     <button class="txt" id="speed" title="Playback speed">Speed 1×</button>
     <span class="grow"></span>
+    <button class="txt" id="ren">Rename</button>
     <a class="txt" id="dl" download>Download</a>
     <button class="txt danger" id="del">Delete</button>
   </div>
@@ -233,7 +235,7 @@ function render() {
       const sel = cur && cur.day === d && cur.f === t.f ? " sel" : "";
       const meta = t.live ? `<span class="sc">Recording now</span>`
         : t.dur < 0 ? "unfinished take"
-        : `${piece(t.f) ? piece(t.f)[1] + " · " : ""}<em>${fmt(t.dur)}</em> · ${t.notes} notes${t.where === "flash" ? ` · <span title="Not yet copied to the card">in memory</span>` : ""}`;
+        : `${t.title ? `<span class="nm">${esc(t.title)}</span> · ` : piece(t.f) ? piece(t.f)[1] + " · " : ""}<em>${fmt(t.dur)}</em> · ${t.notes} notes${t.where === "flash" ? ` · <span title="Not yet copied to the card">in memory</span>` : ""}`;
       return `<li class="take${sel}" data-day="${d}" data-f="${t.f}" tabindex="0">
         <span class="t">${takeTime(t.f)}</span><span class="m">${meta}</span>
         ${t.dur < 0 ? "" : `<button class="star${t.star ? " on" : ""}" data-star aria-label="${t.star ? "Unstar" : "Star"}">${t.star ? "★" : "☆"}</button>`}</li>`;
@@ -408,12 +410,17 @@ async function openTake(day, f) {
     cur = { day, f, song, view: keyRange(song) };
   } catch (e) { alert("Could not open this take: " + e.message); return; }
   pos = 0;
-  const dt = isDate(day) ? new Date(day + "T12:00:00") : null;
-  $("#ttl").textContent = piece(f) ? piece(f).join(" · ")
-    : (dt ? dt.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" }) : "Undated") + " · " + takeTime(f);
+  setTitle();
   setDownload();
   document.body.classList.add("playing");
   render(); sizeCanvas(); padBody(); draw();
+}
+const curTake = () => cur && (dayCache.get(cur.day) || []).find(x => x.f === cur.f);
+function setTitle() {
+  const day = cur.day, f = cur.f, t = curTake();
+  const dt = isDate(day) ? new Date(day + "T12:00:00") : null;
+  const when = (dt ? dt.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" }) : "Undated") + " · " + takeTime(f);
+  $("#ttl").textContent = t && t.title ? t.title + " · " + when : piece(f) ? piece(f).join(" · ") : when;
 }
 function now() { return playing ? startPos + (ac.currentTime - startAc) * 1000 * speed : pos; }
 function start() {
@@ -466,6 +473,17 @@ $("#close").onclick = () => {
   render();
 };
 $("#full").onclick = () => { document.body.classList.toggle("full"); sizeCanvas(); padBody(); draw(); };
+$("#ren").onclick = async () => {
+  if (!cur) return;
+  const t = curTake();
+  const name = prompt("Name this take (leave empty to remove the name):", t && t.title || "");
+  if (name === null) return;
+  try {
+    const r = await api("/api/title", { method: "POST", body: new URLSearchParams({ day: cur.day, f: cur.f, t: name }) });
+    if (t) t.title = r.title;
+    setTitle(); render();
+  } catch (e) { alert("Could not rename: " + e.message); }
+};
 $("#del").onclick = async () => {
   if (!cur || !confirm("Delete this take from the recorder?")) return;
   try {

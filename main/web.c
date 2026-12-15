@@ -13,6 +13,7 @@
 #include "esp_log.h"
 #include "app.h"
 #include "smf.h"
+#include "titles.h"
 
 static const char *TAG = "web";
 
@@ -190,6 +191,7 @@ static esp_err_t list_get(httpd_req_t *req)
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     httpd_resp_sendstr_chunk(req, "[");
     bool first = true;
+    char *titles = titles_load();
     const char *roots[2] = { PL_REC_DIR, storage_ready() ? PL_CARD_REC : NULL };
     for (int r = 0; r < 2; r++) {
         if (!roots[r]) continue;
@@ -211,16 +213,20 @@ static esp_err_t list_get(httpd_req_t *req)
             int dur, notes;
             bool star;
             take_name_parse(de->d_name, &dur, &notes, &star);
-            char item[220];
+            char title[TITLE_MAX], tj[2 * TITLE_MAX];
+            titles_find(titles, day, de->d_name, title, sizeof title);
+            titles_json_escape(title, tj, sizeof tj);
+            char item[420];
             snprintf(item, sizeof item,
-                     "%s{\"f\":\"%s\",\"dur\":%d,\"notes\":%d,\"star\":%s,\"size\":%ld,\"live\":%s,\"where\":\"%s\"}",
+                     "%s{\"f\":\"%s\",\"dur\":%d,\"notes\":%d,\"star\":%s,\"size\":%ld,\"live\":%s,\"where\":\"%s\",\"title\":\"%s\"}",
                      first ? "" : ",", de->d_name, dur, notes, star ? "true" : "false", (long)st.st_size,
-                     (r == 0 && recorder_is_live(day, de->d_name)) ? "true" : "false", r ? "card" : "flash");
+                     (r == 0 && recorder_is_live(day, de->d_name)) ? "true" : "false", r ? "card" : "flash", tj);
             httpd_resp_sendstr_chunk(req, item);
             first = false;
         }
         closedir(d);
     }
+    free(titles);
     httpd_resp_sendstr_chunk(req, "]");
     return httpd_resp_sendstr_chunk(req, NULL);
 }
@@ -319,6 +325,7 @@ static esp_err_t delete_post(httpd_req_t *req)
     if (storage_ready()) rmdir(path);
     files_unlock();
     if (!found) return fail(req, "404 Not Found", "no such take");
+    titles_set(day, file, "");
     ESP_LOGI(TAG, "deleted %s/%s", day, file);
     return send_json(req, "{\"ok\":true}");
 }
@@ -460,11 +467,48 @@ static esp_err_t wifi_post(httpd_req_t *req)
     return send_json(req, "{\"ok\":true}");
 }
 
+// ---- POST /api/title   body: day=&f=&t=<name, url-encoded> ----------------------------
+// Names live in a list on flash (titles.c), not in the file name, so any text works.
+
+static esp_err_t title_post(httpd_req_t *req)
+{
+    char body[512];
+    if (req->content_len >= sizeof body) return fail(req, "413 Payload Too Large", "name too long");
+    int got = 0;
+    while (got < (int)req->content_len) {
+        int r = httpd_req_recv(req, body + got, req->content_len - got);
+        if (r <= 0) return fail(req, "400 Bad Request", "read error");
+        got += r;
+    }
+    body[got] = 0;
+    char day[20] = "", file[48] = "", raw[3 * TITLE_MAX] = "", title[TITLE_MAX];
+    httpd_query_key_value(body, "day", day, sizeof day);
+    httpd_query_key_value(body, "f", file, sizeof file);
+    httpd_query_key_value(body, "t", raw, sizeof raw);
+    url_decode(day);
+    url_decode(file);
+    url_decode(raw);
+    if (!valid_name(day) || !valid_name(file) || !is_mid(file)) return fail(req, "400 Bad Request", "bad take");
+    char path[PL_PATH_MAX + 48];
+    files_lock();
+    bool exists = take_resolve(day, file, path, sizeof path, NULL);
+    files_unlock();
+    if (!exists) return fail(req, "404 Not Found", "no such take");
+    titles_clean(raw, title, sizeof title);
+    if (!titles_set(day, file, title)) return fail(req, "507 Insufficient Storage", "could not save the name");
+    ESP_LOGI(TAG, "named %s/%s: %s", day, file, title);
+    char tj[2 * TITLE_MAX], out[2 * TITLE_MAX + 16];
+    titles_json_escape(title, tj, sizeof tj);
+    snprintf(out, sizeof out, "{\"title\":\"%s\"}", tj);
+    return send_json(req, out);
+}
+
 void web_start(void)
 {
+    titles_init();
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.uri_match_fn = httpd_uri_match_wildcard;
-    cfg.max_uri_handlers = 22;
+    cfg.max_uri_handlers = 24;
     cfg.stack_size = 8192;
     cfg.lru_purge_enable = true;
     httpd_handle_t srv;
@@ -480,6 +524,7 @@ void web_start(void)
         { .uri = "/rec/*",       .method = HTTP_GET,  .handler = file_get },
         { .uri = "/api/delete",  .method = HTTP_POST, .handler = delete_post },
         { .uri = "/api/star",    .method = HTTP_POST, .handler = star_post },
+        { .uri = "/api/title",   .method = HTTP_POST, .handler = title_post },
         { .uri = "/api/time",    .method = HTTP_POST, .handler = time_post },
         { .uri = "/setup",       .method = HTTP_GET,  .handler = setup_get },
         { .uri = "/api/scan",    .method = HTTP_GET,  .handler = scan_get },
