@@ -320,7 +320,10 @@ main/led.c         optional RGB status light (WS2812 via RMT)
 main/led_pattern.* state -> colour/blink logic                  (portable, host-tested)
 main/net.c         Wi-Fi station / fallback access point, NTP, mDNS
 main/web.c         HTTP server and API
-main/www/index.html the whole web UI: list, falling notes onto a keyboard, WebAudio synth
+main/www/index.html the whole web UI: list, falling notes onto a keyboard, WebAudio synth,
+                    and sampled sounds (grand piano, electric pianos, organ, strings…) through
+                    smplr, fetched by the browser from jsDelivr on first use: they need internet,
+                    the built-in synth does not
 main/www/fonts/     Cormorant Garamond and EB Garamond (SIL OFL 1.1), served from the device
 main/www/setup.html Wi-Fi setup page
 tools/ota.sh       sends a build (or a Wi-Fi chip image) over Wi-Fi

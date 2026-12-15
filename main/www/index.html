@@ -98,6 +98,8 @@ input[type=range]::-moz-range-thumb{width:13px;height:13px;border-radius:50%;bac
 .play{all:unset;cursor:pointer;width:46px;height:46px;border-radius:50%;background:var(--ink);color:var(--ground);display:grid;place-items:center;flex:none}
 .play:focus-visible{outline:2px solid var(--red);outline-offset:2px}
 .play svg{width:16px;height:16px;fill:currentColor}
+.snd select{all:unset;cursor:pointer;color:var(--ink);text-transform:none;letter-spacing:.02em;font-size:13px}
+.snd select:disabled{color:var(--quiet);cursor:wait}
 .txt{all:unset;cursor:pointer;font-size:12px;letter-spacing:.16em;text-transform:uppercase;font-weight:560;color:var(--soft);padding:8px 0;border-bottom:1px solid transparent;font-variant-numeric:lining-nums}
 .txt:hover,.txt:focus-visible{color:var(--ink);border-bottom-color:var(--ink)}
 .txt.danger{color:var(--red)}
@@ -137,6 +139,7 @@ input[type=range]::-moz-range-thumb{width:13px;height:13px;border-radius:50%;bac
   <div class="ctl">
     <button class="play" id="play" aria-label="Play"></button>
     <button class="txt" id="speed" title="Playback speed">Speed 1×</button>
+    <label class="txt snd" title="Sound">Sound <select id="sound" aria-label="Sound"></select></label>
     <span class="grow"></span>
     <button class="txt" id="ren">Rename</button>
     <a class="txt" id="dl" download>Download</a>
@@ -360,7 +363,70 @@ function audio() {
   if (ac.state === "suspended") ac.resume();
   return ac;
 }
+// ---------- sounds ----------
+// "synth" is drawn right here and works without internet, also on the recorder's own network.
+// The others are recorded samples played by smplr (https://github.com/danigb/smplr), which the
+// browser fetches from the internet on first use; nothing of it is stored on the recorder.
+const SMPLR_URL = "https://cdn.jsdelivr.net/npm/smplr@1.3.0/+esm";
+const SOUNDS = [
+  ["synth", "Simple synth (offline)"],
+  ["grand", "Grand piano"],
+  ["cp80", "Electric grand (CP-80)"],
+  ["wurli", "Wurlitzer"],
+  ["harpsichord", "Harpsichord"],
+  ["church_organ", "Church organ"],
+  ["vibraphone", "Vibraphone"],
+  ["marimba", "Marimba"],
+  ["string_ensemble_1", "Strings"],
+  ["pad_2_warm", "Warm pad"],
+  ["lead_2_sawtooth", "Saw synth"],
+];
+const insts = new Map();          // loaded sample instruments, by key
+let sound = "synth", smplrLib = null;
+try { const k = localStorage.getItem("pianolog.sound"); if (SOUNDS.some(x => x[0] === k)) sound = k; } catch (e) {}
+$("#sound").innerHTML = SOUNDS.map(([k, l]) => `<option value="${k}">${l}</option>`).join("");
+$("#sound").value = sound;
+
+async function loadSound(key) {
+  audio();
+  smplrLib = smplrLib || await import(SMPLR_URL);
+  const S = smplrLib, o = { destination: master };
+  const i = key === "grand" ? S.SplendidGrandPiano(ac, o)
+    : key === "cp80" ? S.ElectricPiano(ac, { ...o, instrument: "CP80" })
+    : key === "wurli" ? S.ElectricPiano(ac, { ...o, instrument: "WurlitzerEP200" })
+    : S.Soundfont(ac, { ...o, instrument: key });
+  await i.ready;
+  return i;
+}
+// Makes key the current sound, loading it first if needed. Falls back to the synth when the
+// samples cannot be fetched (no internet, e.g. on the recorder's own network).
+async function pickSound(key) {
+  const sel = $("#sound");
+  if (key !== "synth" && !insts.has(key)) {
+    const opt = [...sel.options].find(o => o.value === key), label = opt.textContent;
+    sel.value = key; opt.textContent = label + " · loading…"; sel.disabled = true;
+    try { insts.set(key, await loadSound(key)); }
+    catch (e) {
+      alert("Could not load this sound: it is fetched from the internet, so the phone needs a network with internet access. Using the simple synth.");
+      key = "synth";
+    } finally { opt.textContent = label; sel.disabled = false; }
+  }
+  sound = key; sel.value = key;
+  try { localStorage.setItem("pianolog.sound", key); } catch (e) {}
+}
+$("#sound").onchange = async e => {
+  const was = playing;
+  if (was) stop();
+  await pickSound(e.target.value);
+  if (was) start();
+};
+
 function playNote(n, when, endWhen) {
+  const inst = sound !== "synth" && insts.get(sound);
+  if (inst) {
+    inst.start({ note: n.p, velocity: n.v, time: when, duration: Math.max(0.03, endWhen - when) });
+    return;
+  }
   const f = 440 * Math.pow(2, (n.p - 69) / 12);
   const peak = 0.04 + 0.5 * Math.pow(n.v / 127, 1.8);
   const tau = 0.35 + (108 - n.p) / 87 * 1.9;            // low strings ring longer
@@ -385,6 +451,7 @@ function playNote(n, when, endWhen) {
 }
 function silence() {
   if (!ac) return;
+  for (const i of insts.values()) i.stop();
   const now = ac.currentTime;
   for (const v of voices) {
     v.g.gain.cancelScheduledValues(now);
@@ -425,6 +492,10 @@ function setTitle() {
 function now() { return playing ? startPos + (ac.currentTime - startAc) * 1000 * speed : pos; }
 function start() {
   if (!cur) return;
+  if (sound !== "synth" && !insts.has(sound)) {          // saved choice, first play: load it first
+    if (!$("#sound").disabled) pickSound(sound).then(start);
+    return;
+  }
   audio();
   if (pos >= cur.song.total) pos = 0;
   startPos = pos; startAc = ac.currentTime + 0.05;
